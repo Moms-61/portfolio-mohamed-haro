@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Administration – Portfolio Mohamed HARO</title>
+<meta name="theme-color" content="#2f0f03">
+<link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/css/style.css">
+<link rel="stylesheet" href="assets/css/admin.css">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem("theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch(e){}</script>
+<script src="assets/js/data.js" defer></script>
+<script src="assets/js/config.js" defer></script>
+<script src="assets/js/supabase.js" defer></script>
+<script src="assets/js/admin.js" defer></script>
+</head>
+<body class="admin-body">
+<header class="entete admin-entete">
+  <div class="w">
+    <a class="logo" href="index.html" aria-label="Retour au portfolio">
+      <span class="logo-embleme">
+        <svg class="mono-svg" viewBox="0 0 48 48" aria-hidden="true"><path class="mono-cadre" d="M13 3.5H35L44.5 13V35L35 44.5H13L3.5 35V13Z" stroke-width="2"/><path class="mono-trait" d="M11.5 32.5V15.5L19.2 25.5L26.8 15.5V32.5M26.8 24H36.5M36.5 15.5V32.5" fill="none" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </span>
+      <span class="logo-meta" aria-hidden="true"><span class="logo-tag">ADMIN</span><span class="logo-sub">PORTFOLIO CMS</span></span>
+    </a>
+    <div class="admin-actions-top">
+      <span class="puce admin-badge" id="admin-statut">Chargement…</span>
+      <a class="btn btn-sec btn-sm" href="index.html" target="_blank" rel="noopener">Voir le site →</a>
+      <button class="btn btn-pri btn-sm" id="btn-publier" type="button" hidden>Enregistrer &amp; publier</button>
+      <button class="btn btn-sec btn-sm" id="btn-deconnexion" type="button" hidden>Déconnexion</button>
+      <button class="icone-btn" id="admin-theme" type="button" aria-label="Changer de thème"></button>
+    </div>
+  </div>
+</header>
+
+<main class="w admin-main" id="admin-racine">
+  <!-- Écran de connexion (affiché quand Supabase est configuré et non connecté) -->
+  <section class="admin-login-wrap" id="vue-login" hidden>
+    <form class="carte admin-login" id="form-login">
+      <span class="surtitre">Accès sécurisé</span>
+      <h1>Connexion admin</h1>
+      <p class="muted">Connecte-toi avec ton compte Supabase pour modifier ton portfolio et uploader tes médias en ligne.</p>
+      <label>Adresse e-mail
+        <input type="email" name="email" autocomplete="username" required placeholder="ton.email@exemple.com">
+      </label>
+      <label>Mot de passe
+        <input type="password" name="password" autocomplete="current-password" required placeholder="••••••••">
+      </label>
+      <p class="etat" id="login-etat" role="status"></p>
+      <button class="btn btn-pri" type="submit">Se connecter</button>
+    </form>
+  </section>
+
+  <!-- Panneau d'édition complet -->
+  <section id="vue-app" hidden>
+    <div class="carte admin-banniere" id="banniere-local" hidden>
+      <div>
+        <strong>Mode aperçu local actif</strong>
+        <p class="muted">Supabase n’est pas encore relié dans <code>assets/js/config.js</code>. Tes modifications sont enregistrées localement dans ce navigateur (visibles tout de suite sur le site) et exportables en <code>data.js</code>. Suis le guide dans <code>README.md</code> pour passer en ligne.</p>
+      </div>
+    </div>
+
+    <div class="admin-shell">
+      <nav class="admin-tabs" id="admin-tabs" role="tablist" aria-label="Sections du portfolio">
+        <button type="button" class="admin-tab" role="tab" data-tab="profil" aria-selected="true">Profil &amp; Contact</button>
+        <button type="button" class="admin-tab" role="tab" data-tab="parcours" aria-selected="false">Parcours</button>
+        <button type="button" class="admin-tab" role="tab" data-tab="competences" aria-selected="false">Compétences</button>
+        <button type="button" class="admin-tab" role="tab" data-tab="projets" aria-selected="false">Projets</button>
+        <button type="button" class="admin-tab" role="tab" data-tab="modules" aria-selected="false">Write-ups, Blog &amp; Certifs</button>
+        <button type="button" class="admin-tab" role="tab" data-tab="outils" aria-selected="false">Sauvegarde &amp; Supabase</button>
+      </nav>
+
+      <div class="admin-panel" id="admin-panel"></div>
+    </div>
+  </section>
+</main>
+
+<div class="admin-toast" id="admin-toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
