@@ -671,44 +671,40 @@
       }
 
       const bouton = form.querySelector("button[type=submit]");
+      const aSupabase = Boolean(window.SB && window.SB.pret);
+      const urlFormspree = String(S.formspree || "").trim();
 
-      // 1. Priorité : envoi direct dans la messagerie Supabase
-      if (window.SB && window.SB.pret) {
-        bouton.disabled = true;
-        etat.textContent = "Envoi en cours…";
-        try {
-          await window.SB.envoyerMessage({
-            nom: d.get("nom"),
-            email: d.get("email"),
-            sujet: d.get("sujet"),
-            message: d.get("message"),
-          });
-          dernierEnvoi = Date.now();
-          form.reset();
-          etat.textContent = "Merci ! Ton message a bien été envoyé.";
-          etat.classList.add("ok");
-        } catch (err) {
-          etat.textContent = `Échec de l’envoi. Écris-moi directement à ${S.email}.`;
-          etat.classList.add("err");
-        } finally {
-          bouton.disabled = false;
-        }
-        return;
-      }
-
-      // 2. Repli : Formspree ou messagerie locale
-      if (!S.formspree) {
+      // Repli messagerie locale si ni Supabase ni Formspree ne sont configurés
+      if (!aSupabase && !urlFormspree) {
         const corps = `${d.get("message")}\n\n— ${d.get("nom")} (${d.get("email")})`;
         location.href = `mailto:${S.email}?subject=${encodeURIComponent(d.get("sujet") || "Contact depuis ton portfolio")}&body=${encodeURIComponent(corps)}`;
         etat.textContent = "Ta messagerie va s’ouvrir pour envoyer le message.";
         etat.classList.add("ok");
         return;
       }
+
+      // Envoi simultané vers Supabase (boîte /admin.html) et Formspree (alerte e-mail) si renseigné
       bouton.disabled = true;
       etat.textContent = "Envoi en cours…";
+      const envois = [];
+      if (aSupabase) {
+        envois.push(window.SB.envoyerMessage({
+          nom: d.get("nom"),
+          email: d.get("email"),
+          sujet: d.get("sujet"),
+          message: d.get("message"),
+        }));
+      }
+      if (urlFormspree) {
+        envois.push(
+          fetch(urlFormspree, { method: "POST", body: d, headers: { Accept: "application/json" } })
+            .then((r) => { if (!r.ok) throw new Error("Formspree"); })
+        );
+      }
+
       try {
-        const r = await fetch(S.formspree, { method: "POST", body: d, headers: { Accept: "application/json" } });
-        if (!r.ok) throw new Error();
+        const res = await Promise.allSettled(envois);
+        if (!res.some((x) => x.status === "fulfilled")) throw new Error();
         dernierEnvoi = Date.now();
         form.reset();
         etat.textContent = "Merci ! Ton message a bien été envoyé.";

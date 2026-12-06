@@ -178,7 +178,7 @@
         <div class="admin-head"><h2>Contact &amp; Réseaux</h2></div>
         <div class="admin-grid-2">
           ${champ("Adresse e-mail", "email", { type: "email" })}
-          ${champ("URL Formspree (optionnel)", "formspree", { type: "url", ph: "https://formspree.io/f/..." })}
+          ${champ("URL Formspree (alerte e-mail Gmail, optionnel)", "formspree", { type: "url", ph: "https://formspree.io/f/..." })}
         </div>
         ${champ("Texte de disponibilité (page Contact)", "disponibilite")}
         <div class="admin-sublist">
