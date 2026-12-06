@@ -114,3 +114,51 @@ create policy "media_suppression_admin"
     bucket_id = 'portfolio-media'
     and lower((select auth.jwt()) ->> 'email') = 'haromohamed727@gmail.com'
   );
+
+-- ── Messagerie Contact (public.contact_messages) ──────────────
+create table if not exists public.contact_messages (
+  id uuid primary key default gen_random_uuid(),
+  nom text not null check (char_length(trim(nom)) between 1 and 120),
+  email text not null check (char_length(trim(email)) between 3 and 254 and email ~* '^[^@\s]+@[^@\s]+\.[^@\s]+$'),
+  sujet text not null default '' check (char_length(sujet) <= 200),
+  message text not null check (char_length(trim(message)) between 1 and 5000),
+  lu boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_contact_messages_created_at
+  on public.contact_messages (created_at desc);
+
+grant insert on public.contact_messages to anon, authenticated;
+grant select, update, delete on public.contact_messages to authenticated;
+
+alter table public.contact_messages enable row level security;
+
+drop policy if exists "messages_envoi_public" on public.contact_messages;
+create policy "messages_envoi_public"
+  on public.contact_messages
+  for insert
+  to anon, authenticated
+  with check (lu = false);
+
+drop policy if exists "messages_lecture_admin" on public.contact_messages;
+create policy "messages_lecture_admin"
+  on public.contact_messages
+  for select
+  to authenticated
+  using (lower((select auth.jwt()) ->> 'email') = 'haromohamed727@gmail.com');
+
+drop policy if exists "messages_maj_admin" on public.contact_messages;
+create policy "messages_maj_admin"
+  on public.contact_messages
+  for update
+  to authenticated
+  using (lower((select auth.jwt()) ->> 'email') = 'haromohamed727@gmail.com')
+  with check (lower((select auth.jwt()) ->> 'email') = 'haromohamed727@gmail.com');
+
+drop policy if exists "messages_suppression_admin" on public.contact_messages;
+create policy "messages_suppression_admin"
+  on public.contact_messages
+  for delete
+  to authenticated
+  using (lower((select auth.jwt()) ->> 'email') = 'haromohamed727@gmail.com');

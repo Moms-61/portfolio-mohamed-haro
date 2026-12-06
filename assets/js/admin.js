@@ -29,6 +29,9 @@
   let onglet = "profil";
   let modifie = false;
   let toastTimer = 0;
+  let messages = [];
+  let messagesCharges = false;
+  let chargementMessages = false;
 
   /* ── Helpers UI ─────────────────────────────────────────────── */
   function toast(msg, err = false) {
@@ -382,8 +385,77 @@
       </div>`;
   }
 
+  function majBadgeMessages() {
+    const b = $("#badge-nonlus");
+    if (!b) return;
+    const n = messages.filter((m) => !m.lu).length;
+    b.textContent = String(n);
+    b.hidden = n === 0;
+  }
+
+  async function chargerMessages(silencieux = false) {
+    if (!SB || !SB.pret) return;
+    chargementMessages = true;
+    if (onglet === "messages") dessiner();
+    try {
+      messages = await SB.listerMessages();
+      messagesCharges = true;
+      majBadgeMessages();
+    } catch (err) {
+      if (!silencieux) toast(err.message || "Impossible de charger les messages.", true);
+    } finally {
+      chargementMessages = false;
+      if (onglet === "messages") dessiner();
+    }
+  }
+
+  function formaterDate(iso) {
+    if (!iso) return "";
+    try {
+      return new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
+    } catch { return iso; }
+  }
+
+  function vueMessages() {
+    if (!SB || !SB.pret) {
+      return `<div class="carte admin-section"><h2>Messages reçus</h2><p class="muted">Connecte Supabase dans <code>assets/js/config.js</code> pour recevoir et lire les messages de tes visiteurs ici.</p></div>`;
+    }
+    const nonLus = messages.filter((m) => !m.lu).length;
+    const liste = messages.map((m) => {
+      const reSujet = encodeURIComponent(`Re: ${m.sujet || "Votre message sur mon portfolio"}`);
+      return `<article class="msg-carte${m.lu ? "" : " non-lu"}">
+        <div class="msg-tete">
+          <div class="msg-expediteur">
+            <strong>${esc(m.nom)}</strong>
+            <a href="mailto:${esc(m.email)}">${esc(m.email)}</a>
+            ${m.lu ? '<span class="puce">Lu</span>' : '<span class="puce puce-accent">Non lu</span>'}
+          </div>
+          <span class="msg-date">${esc(formaterDate(m.created_at))}</span>
+        </div>
+        ${m.sujet ? `<div class="msg-sujet">${esc(m.sujet)}</div>` : ""}
+        <p class="msg-corps muted">${esc(m.message)}</p>
+        <div class="msg-actions">
+          <a class="admin-mini" style="display:inline-flex;align-items:center;text-decoration:none" href="mailto:${esc(m.email)}?subject=${reSujet}">Répondre par e-mail</a>
+          <button type="button" class="admin-mini" data-msg-act="toggle" data-msg-id="${esc(m.id)}" data-lu="${m.lu ? "1" : "0"}">${m.lu ? "Marquer non lu" : "Marquer comme lu"}</button>
+          <button type="button" class="admin-mini danger" data-msg-act="del" data-msg-id="${esc(m.id)}">Supprimer</button>
+        </div>
+      </article>`;
+    }).join("");
+
+    return `<div class="carte admin-section">
+      <div class="admin-head">
+        <div>
+          <h2>Messages reçus</h2>
+          <p class="muted" style="font-size:14px">${messages.length} message${messages.length > 1 ? "s" : ""} · ${nonLus} non lu${nonLus > 1 ? "s" : ""}</p>
+        </div>
+        <button type="button" class="btn btn-sec btn-sm" id="btn-refresh-msg"${chargementMessages ? " disabled" : ""}>${chargementMessages ? "Actualisation…" : "Actualiser"}</button>
+      </div>
+      ${chargementMessages && !messagesCharges ? '<p class="muted">Chargement des messages…</p>' : (liste || '<p class="muted">Aucun message reçu pour le moment. Les messages envoyés depuis la page Contact apparaîtront ici.</p>')}
+    </div>`;
+  }
+
   function dessiner() {
-    const vues = { profil: vueProfil, parcours: vueParcours, competences: vueCompetences, projets: vueProjets, modules: vueModules, outils: vueOutils };
+    const vues = { profil: vueProfil, parcours: vueParcours, competences: vueCompetences, projets: vueProjets, modules: vueModules, messages: vueMessages, outils: vueOutils };
     $("#admin-panel").innerHTML = (vues[onglet] || vueProfil)();
     $$(".admin-tab").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === onglet));
   }
@@ -423,6 +495,7 @@
       if (!b) return;
       onglet = b.dataset.tab;
       dessiner();
+      if (onglet === "messages" && !messagesCharges) chargerMessages();
     });
 
     $("#btn-publier").addEventListener("click", publier);
@@ -496,10 +569,36 @@
       }
     });
 
-    // Boutons d'ajout, réorganisation, suppression et export
-    panel.addEventListener("click", (e) => {
+    // Boutons d'ajout, réorganisation, suppression, messagerie et export
+    panel.addEventListener("click", async (e) => {
       const btn = e.target.closest("button");
       if (!btn) return;
+
+      if (btn.id === "btn-refresh-msg") { chargerMessages(); return; }
+      if (btn.dataset.msgAct && btn.dataset.msgId) {
+        const id = btn.dataset.msgId;
+        btn.disabled = true;
+        try {
+          if (btn.dataset.msgAct === "toggle") {
+            const nouveauLu = btn.dataset.lu !== "1";
+            await SB.marquerMessageLu(id, nouveauLu);
+            const item = messages.find((m) => m.id === id);
+            if (item) item.lu = nouveauLu;
+            majBadgeMessages();
+            dessiner();
+          } else if (btn.dataset.msgAct === "del") {
+            await SB.supprimerMessage(id);
+            messages = messages.filter((m) => m.id !== id);
+            majBadgeMessages();
+            dessiner();
+            toast("Message supprimé.");
+          }
+        } catch (err) {
+          toast(err.message || "Action impossible sur ce message.", true);
+          btn.disabled = false;
+        }
+        return;
+      }
 
       if (btn.id === "btn-sync-now") { publier(); return; }
       if (btn.id === "btn-reset-local") {
@@ -592,6 +691,7 @@
     $("#banniere-local").hidden = SB.pret;
     majStatut();
     dessiner();
+    if (SB.pret) chargerMessages(true);
   }
 
   function ouvrirLogin() {

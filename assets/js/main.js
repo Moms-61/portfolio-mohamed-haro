@@ -652,6 +652,7 @@
 
   function formulaire() {
     const form = $("#form"), etat = $("#etat");
+    let dernierEnvoi = 0;
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       etat.className = "etat";
@@ -663,20 +664,52 @@
       }
       const d = new FormData(form);
       if (d.get("_gotcha")) return; // robot
+      if (Date.now() - dernierEnvoi < 10000) {
+        etat.textContent = "Merci de patienter quelques secondes avant un nouvel envoi.";
+        etat.classList.add("err");
+        return;
+      }
+
+      const bouton = form.querySelector("button[type=submit]");
+
+      // 1. Priorité : envoi direct dans la messagerie Supabase
+      if (window.SB && window.SB.pret) {
+        bouton.disabled = true;
+        etat.textContent = "Envoi en cours…";
+        try {
+          await window.SB.envoyerMessage({
+            nom: d.get("nom"),
+            email: d.get("email"),
+            sujet: d.get("sujet"),
+            message: d.get("message"),
+          });
+          dernierEnvoi = Date.now();
+          form.reset();
+          etat.textContent = "Merci ! Ton message a bien été envoyé.";
+          etat.classList.add("ok");
+        } catch (err) {
+          etat.textContent = `Échec de l’envoi. Écris-moi directement à ${S.email}.`;
+          etat.classList.add("err");
+        } finally {
+          bouton.disabled = false;
+        }
+        return;
+      }
+
+      // 2. Repli : Formspree ou messagerie locale
       if (!S.formspree) {
-        // Pas de Formspree configuré : on ouvre la messagerie du visiteur.
         const corps = `${d.get("message")}\n\n— ${d.get("nom")} (${d.get("email")})`;
         location.href = `mailto:${S.email}?subject=${encodeURIComponent(d.get("sujet") || "Contact depuis ton portfolio")}&body=${encodeURIComponent(corps)}`;
         etat.textContent = "Ta messagerie va s’ouvrir pour envoyer le message.";
         etat.classList.add("ok");
         return;
       }
-      const bouton = form.querySelector("button[type=submit]");
       bouton.disabled = true;
       etat.textContent = "Envoi en cours…";
       try {
         const r = await fetch(S.formspree, { method: "POST", body: d, headers: { Accept: "application/json" } });
         if (!r.ok) throw new Error();
+        dernierEnvoi = Date.now();
         form.reset();
         etat.textContent = "Merci ! Ton message a bien été envoyé.";
         etat.classList.add("ok");

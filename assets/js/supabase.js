@@ -204,6 +204,60 @@
     };
   }
 
+  /* ── Messagerie Contact (public.contact_messages) ───────────── */
+  async function envoyerMessage({ nom, email, sujet, message }) {
+    if (!pret) throw new Error("Supabase n’est pas configuré.");
+    await req(`${BASE}/rest/v1/contact_messages`, {
+      method: "POST",
+      headers: entetes(null, {
+        "Content-Type": "application/json",
+        Prefer: "return=minimal",
+      }),
+      body: JSON.stringify({
+        nom: String(nom || "").trim(),
+        email: String(email || "").trim(),
+        sujet: String(sujet || "").trim(),
+        message: String(message || "").trim(),
+        lu: false,
+      }),
+    }, 8000);
+    return { ok: true };
+  }
+
+  async function listerMessages() {
+    if (!pret) return [];
+    const s = await rafraichirSession();
+    if (!s || !s.access_token) throw new Error("Session expirée : reconnecte-toi.");
+    const rows = await req(
+      `${BASE}/rest/v1/contact_messages?select=id,nom,email,sujet,message,lu,created_at&order=created_at.desc`,
+      { headers: entetes(s.access_token, { Accept: "application/json" }) },
+      8000
+    );
+    return Array.isArray(rows) ? rows : [];
+  }
+
+  async function marquerMessageLu(id, lu) {
+    const s = await rafraichirSession();
+    if (!s || !s.access_token) throw new Error("Session expirée : reconnecte-toi.");
+    await req(`${BASE}/rest/v1/contact_messages?id=eq.${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: entetes(s.access_token, {
+        "Content-Type": "application/json",
+        Prefer: "return=minimal",
+      }),
+      body: JSON.stringify({ lu: Boolean(lu) }),
+    }, 8000);
+  }
+
+  async function supprimerMessage(id) {
+    const s = await rafraichirSession();
+    if (!s || !s.access_token) throw new Error("Session expirée : reconnecte-toi.");
+    await req(`${BASE}/rest/v1/contact_messages?id=eq.${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: entetes(s.access_token, { Prefer: "return=minimal" }),
+    }, 8000);
+  }
+
   window.SB = {
     pret,
     config: { url: BASE, bucket: BUCKET, table: TABLE, rowId: ROW_ID },
@@ -214,6 +268,10 @@
     chargerContenu,
     enregistrerContenu,
     uploaderFichier,
+    envoyerMessage,
+    listerMessages,
+    marquerMessageLu,
+    supprimerMessage,
     lireLocal,
     effacerLocal,
   };

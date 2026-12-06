@@ -59,6 +59,27 @@
 .admin-tab[aria-selected="true"] {
   background: var(--accent); color: var(--on-accent); border-color: var(--accent);
 }
+.admin-tab-msg { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.admin-count {
+  min-width: 22px; height: 22px; padding: 0 7px; border-radius: 999px;
+  display: inline-grid; place-items: center; font: 700 12px var(--mono);
+  background: var(--accent-soft); color: var(--text);
+}
+.admin-tab[aria-selected="true"] .admin-count { background: var(--on-accent); color: var(--accent); }
+
+/* Cartes de messagerie (Messages reçus) */
+.msg-carte {
+  border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px;
+  background: color-mix(in srgb, var(--surface) 78%, var(--bg));
+  display: flex; flex-direction: column; gap: 12px;
+}
+.msg-carte.non-lu { border-left: 4px solid var(--accent); background: var(--surface); }
+.msg-tete { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.msg-expediteur { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.msg-date { font: 500 12.5px var(--mono); color: var(--muted); }
+.msg-sujet { font-size: 16px; font-weight: 700; }
+.msg-corps { white-space: pre-wrap; line-height: 1.6; }
+.msg-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
 
 .admin-panel { display: flex; flex-direction: column; gap: 20px; }
 .admin-section { display: flex; flex-direction: column; gap: 18px; }
