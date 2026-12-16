@@ -90,18 +90,11 @@
     }
   }
 
-  /* ── Authentification à deux facteurs (Identifiants + Reauthenticate 6 chiffres) ── */
+  /* ── Authentification à deux facteurs TOTP natif (aal2, 6 chiffres) ── */
   let authEnAttente = null;
 
   async function revoquerToken(accessToken) {
     if (!pret || !accessToken) return;
-    try {
-      await req(`${BASE}/rest/v1/rpc/revoke_admin_2fa`, {
-        method: "POST",
-        headers: entetes(accessToken, { "Content-Type": "application/json" }),
-        body: "{}",
-      }, 4000);
-    } catch { /* noop */ }
     try {
       await req(`${BASE}/auth/v1/logout`, { method: "POST", headers: entetes(accessToken) }, 4000);
     } catch { /* déjà expirée */ }
@@ -110,78 +103,136 @@
   async function annulerConnexion2FA() {
     const tmp = authEnAttente;
     authEnAttente = null;
-    if (tmp && tmp.access_token) await revoquerToken(tmp.access_token);
+    if (!tmp || !tmp.access_token) return;
+    if (tmp.mode === "enroll" && tmp.factorId) {
+      try {
+        await req(`${BASE}/auth/v1/factors/${encodeURIComponent(tmp.factorId)}`, {
+          method: "DELETE",
+          headers: entetes(tmp.access_token),
+        }, 4000);
+      } catch { /* noop */ }
+    }
+    await revoquerToken(tmp.access_token);
+  }
+
+  function normaliserQrDataUrl(qr) {
+    const s = String(qr || "").trim();
+    if (!s) return "";
+    if (s.startsWith("data:")) return s;
+    return `data:image/svg+xml;utf-8,${encodeURIComponent(s)}`;
   }
 
   async function demarrerConnexion2FA(email, password) {
     if (!pret) throw new Error("Supabase n’est pas encore configuré dans assets/js/config.js.");
     await annulerConnexion2FA();
     const mail = String(email || "").trim();
-    // Étape 1 : vérification des identifiants (conservé uniquement en mémoire, bloqué par RLS tant que le code n'est pas validé)
+    // Étape 1 : vérification des identifiants (jeton aal1 gardé en mémoire uniquement, bloqué par RLS)
     const data = await req(`${BASE}/auth/v1/token?grant_type=password`, {
       method: "POST",
       headers: entetes(null, { "Content-Type": "application/json" }),
       body: JSON.stringify({ email: mail, password }),
     });
     if (!data || !data.access_token) throw new Error("Accès refusé.");
-    // Étape 2 : envoi du code à 6 chiffres via le modèle natif Reauthentication de Supabase (fonctionne sans SMTP personnalisé)
+
     try {
-      await req(`${BASE}/auth/v1/reauthenticate`, {
+      const userInfo = await req(`${BASE}/auth/v1/user`, {
         method: "GET",
         headers: entetes(data.access_token),
+      }, 8000);
+      const factors = Array.isArray(userInfo && userInfo.factors) ? userInfo.factors : [];
+      const totpVerifie = factors.find((f) => f && f.factor_type === "totp" && f.status === "verified");
+
+      if (totpVerifie) {
+        authEnAttente = {
+          access_token: data.access_token,
+          factorId: totpVerifie.id,
+          mode: "verify",
+        };
+        return { mode: "verify" };
+      }
+
+      // Première configuration : nettoyage d'éventuels facteurs TOTP non finalisés
+      const nonVerifies = factors.filter((f) => f && f.factor_type === "totp" && f.status !== "verified");
+      for (const f of nonVerifies) {
+        try {
+          await req(`${BASE}/auth/v1/factors/${encodeURIComponent(f.id)}`, {
+            method: "DELETE",
+            headers: entetes(data.access_token),
+          }, 5000);
+        } catch { /* noop */ }
+      }
+
+      const enroll = await req(`${BASE}/auth/v1/factors`, {
+        method: "POST",
+        headers: entetes(data.access_token, { "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          factor_type: "totp",
+          friendly_name: "Studio Admin",
+          issuer: "Portfolio Mohamed HARO",
+        }),
       }, 10000);
+
+      if (!enroll || !enroll.id || !enroll.totp) {
+        throw new Error("Impossible d’initialiser la double authentification.");
+      }
+
+      authEnAttente = {
+        access_token: data.access_token,
+        factorId: enroll.id,
+        mode: "enroll",
+      };
+      return {
+        mode: "enroll",
+        qrCode: normaliserQrDataUrl(enroll.totp.qr_code),
+        secret: enroll.totp.secret || "",
+        uri: enroll.totp.uri || "",
+      };
     } catch (err) {
       await revoquerToken(data.access_token);
       throw err;
     }
-    authEnAttente = {
-      access_token: data.access_token,
-      refresh_token: data.refresh_token,
-      expires_in: data.expires_in || 3600,
-      user: data.user,
-    };
-    return { ok: true };
-  }
-
-  async function renvoyerCodeOtp() {
-    if (!pret || !authEnAttente || !authEnAttente.access_token) {
-      throw new Error("Session d’attente expirée. Recommencez la connexion.");
-    }
-    await req(`${BASE}/auth/v1/reauthenticate`, {
-      method: "GET",
-      headers: entetes(authEnAttente.access_token),
-    }, 10000);
-    return { ok: true };
   }
 
   async function validerCodeOtp(code) {
-    if (!pret || !authEnAttente || !authEnAttente.access_token) {
+    if (!pret || !authEnAttente || !authEnAttente.access_token || !authEnAttente.factorId) {
       throw new Error("Session d’attente expirée. Recommencez la connexion.");
     }
     const token = String(code || "").replace(/\D+/g, "");
-    if (!/^\d{6,10}$/.test(token)) throw new Error("Le code doit contenir entre 6 et 10 chiffres.");
-    const res = await req(`${BASE}/rest/v1/rpc/verify_admin_2fa`, {
-      method: "POST",
-      headers: entetes(authEnAttente.access_token, { "Content-Type": "application/json" }),
-      body: JSON.stringify({ p_code: token }),
-    }, 10000);
-    if (!res || !res.ok) throw new Error("Code invalide ou expiré.");
+    if (!/^\d{6}$/.test(token)) throw new Error("Le code doit contenir exactement 6 chiffres.");
 
-    const tmp = authEnAttente;
+    const { access_token: aal1Token, factorId } = authEnAttente;
+    const challenge = await req(`${BASE}/auth/v1/factors/${encodeURIComponent(factorId)}/challenge`, {
+      method: "POST",
+      headers: entetes(aal1Token, { "Content-Type": "application/json" }),
+      body: "{}",
+    }, 8000);
+    if (!challenge || !challenge.id) throw new Error("Impossible de créer le défi 2FA.");
+
+    const verified = await req(`${BASE}/auth/v1/factors/${encodeURIComponent(factorId)}/verify`, {
+      method: "POST",
+      headers: entetes(aal1Token, { "Content-Type": "application/json" }),
+      body: JSON.stringify({ challenge_id: challenge.id, code: token }),
+    }, 10000);
+    if (!verified || !verified.access_token) throw new Error("Code invalide ou expiré.");
+
     authEnAttente = null;
-    const now = Date.now();
-    const serverExp = res.expires_at ? Date.parse(res.expires_at) : NaN;
-    const hardExpiresAt = Number.isFinite(serverExp) ? Math.min(serverExp, now + SESSION_DURATION_MS) : (now + SESSION_DURATION_MS);
-    const jwtExpiresAt = now + ((tmp.expires_in || 3600) - 60) * 1000;
+    const payload = decoderJwtPayload(verified.access_token);
+    let startedAt = Date.now();
+    if (payload && Array.isArray(payload.amr)) {
+      const totpEntry = payload.amr.find((a) => a && a.method === "totp" && a.timestamp);
+      if (totpEntry) startedAt = Math.min(Date.now(), Number(totpEntry.timestamp) * 1000);
+    }
+    const hardExpiresAt = startedAt + SESSION_DURATION_MS;
+    const jwtExpiresAt = Date.now() + ((verified.expires_in || 3600) - 60) * 1000;
 
     const session = {
-      access_token: tmp.access_token,
-      refresh_token: tmp.refresh_token,
-      started_at: now,
+      access_token: verified.access_token,
+      refresh_token: verified.refresh_token,
+      started_at: startedAt,
       hard_expires_at: hardExpiresAt,
       expires_at: Math.min(jwtExpiresAt, hardExpiresAt),
       mfa_verified: true,
-      user: tmp.user,
+      user: verified.user,
     };
     sauverSession(session);
     return session;
@@ -393,7 +444,6 @@
     SESSION_DURATION_MS,
     config: { url: BASE, bucket: BUCKET, table: TABLE, rowId: ROW_ID },
     demarrerConnexion2FA,
-    renvoyerCodeOtp,
     validerCodeOtp,
     annulerConnexion2FA,
     deconnexion,

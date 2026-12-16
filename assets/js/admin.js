@@ -1562,11 +1562,14 @@
   function afficherEtapeIdentifiants(message = "", estErreur = false) {
     etapeAuth = "credentials";
     identifiantEnAttente = "";
-    arreterCooldownRenvoi();
     viderOtp();
     const s1 = $("#login-step-1"), s2 = $("#login-step-2"), titre = $("#login-titre"), etat = $("#login-etat");
+    const boxQr = $("#totp-enroll-box"), imgQr = $("#totp-qr"), secEl = $("#totp-secret");
     if (s1) s1.hidden = false;
     if (s2) s2.hidden = true;
+    if (boxQr) boxQr.hidden = true;
+    if (imgQr) imgQr.removeAttribute("src");
+    if (secEl) secEl.textContent = "";
     if (titre) titre.textContent = "Identification";
     if (etat) {
       etat.textContent = message;
@@ -1576,16 +1579,31 @@
     if (idInput) setTimeout(() => idInput.focus(), 40);
   }
 
-  function afficherEtapeOtp(message = "") {
+  function afficherEtapeOtp(info = {}) {
     etapeAuth = "otp";
     viderOtp();
+    const estEnroll = info && info.mode === "enroll";
     const s1 = $("#login-step-1"), s2 = $("#login-step-2"), titre = $("#login-titre"), etat = $("#login-etat");
+    const desc = $("#otp-desc"), boxQr = $("#totp-enroll-box"), imgQr = $("#totp-qr"), secEl = $("#totp-secret");
+    const btnLbl = $("#btn-otp-label"), btnRet = $("#btn-otp-retour");
     if (s1) s1.hidden = true;
     if (s2) s2.hidden = false;
-    if (titre) titre.textContent = "Vérification";
+    if (titre) titre.textContent = estEnroll ? "Activer la 2FA" : "Vérification";
+    if (desc) {
+      desc.textContent = estEnroll
+        ? "Scannez ce QR code avec Google Authenticator, Authy ou Microsoft Authenticator, puis entrez le code à 6 chiffres."
+        : "Saisissez le code à 6 chiffres de votre application d’authentification.";
+    }
+    if (boxQr) boxQr.hidden = !estEnroll;
+    if (estEnroll) {
+      if (imgQr && info.qrCode) imgQr.src = info.qrCode;
+      if (secEl) secEl.textContent = info.secret || "";
+    }
+    if (btnLbl) btnLbl.textContent = estEnroll ? "Activer et se connecter" : "Valider le code";
+    if (btnRet) btnRet.textContent = estEnroll ? "Annuler" : "Retour";
     if (etat) {
-      etat.textContent = message;
-      etat.className = `etat admin-login-etat${message ? " ok" : ""}`;
+      etat.textContent = "";
+      etat.className = "etat admin-login-etat";
     }
     const champOtp = $("#otp-code");
     if (champOtp) setTimeout(() => champOtp.focus(), 40);
@@ -1668,15 +1686,21 @@
     const inp = $("#otp-code");
     if (!inp) return;
     inp.addEventListener("input", () => {
-      const clean = inp.value.replace(/\D+/g, "").slice(0, 10);
+      const clean = inp.value.replace(/\D+/g, "").slice(0, 6);
       if (inp.value !== clean) inp.value = clean;
+      if (clean.length === 6) {
+        $("#form-login").requestSubmit();
+      }
     });
     inp.addEventListener("paste", (e) => {
       const txt = (e.clipboardData || window.clipboardData)?.getData("text") || "";
-      const chiffres = txt.replace(/\D+/g, "").slice(0, 10);
+      const chiffres = txt.replace(/\D+/g, "").slice(0, 6);
       if (!chiffres) return;
       e.preventDefault();
       inp.value = chiffres;
+      if (chiffres.length === 6) {
+        $("#form-login").requestSubmit();
+      }
     });
   }
 
@@ -1706,24 +1730,15 @@
       });
     }
 
-    const btnRenvoyer = $("#btn-otp-renvoyer");
-    if (btnRenvoyer) {
-      btnRenvoyer.addEventListener("click", async () => {
-        if (renvoiSecondes > 0) return;
-        const etat = $("#login-etat");
-        btnRenvoyer.disabled = true;
-        etat.className = "etat admin-login-etat";
-        etat.textContent = "Nouvel envoi du code…";
-        try {
-          await SB.renvoyerCodeOtp();
-          lancerCooldownRenvoi(60);
-          etat.textContent = "Nouveau code envoyé.";
-          etat.classList.add("ok");
-        } catch (err) {
-          btnRenvoyer.disabled = false;
-          etat.textContent = "Patientez avant de demander un nouveau code.";
-          etat.classList.add("err");
-        }
+    const btnCopySecret = $("#btn-copy-secret");
+    if (btnCopySecret) {
+      btnCopySecret.addEventListener("click", async () => {
+        const sec = ($("#totp-secret")?.textContent || "").trim();
+        if (!sec) return;
+        try { await navigator.clipboard.writeText(sec); } catch { /* noop */ }
+        const prev = btnCopySecret.textContent;
+        btnCopySecret.textContent = "Copié";
+        setTimeout(() => { btnCopySecret.textContent = prev; }, 1800);
       });
     }
 
@@ -1745,14 +1760,15 @@
         if (btn) btn.disabled = true;
         etat.textContent = "Vérification…";
         try {
-          await SB.demarrerConnexion2FA(idVal, clefVal);
+          const info = await SB.demarrerConnexion2FA(idVal, clefVal);
           identifiantEnAttente = idVal;
           f.reset();
           if (clef) clef.type = "password";
-          afficherEtapeOtp("Code de vérification envoyé.");
-          lancerCooldownRenvoi(60);
+          afficherEtapeOtp(info);
         } catch (err) {
-          etat.textContent = "Accès refusé.";
+          etat.textContent = err && err.status === 429
+            ? "Trop de tentatives. Patientez un instant."
+            : "Accès refusé.";
           etat.classList.add("err");
         } finally {
           if (btn) btn.disabled = false;
@@ -1760,10 +1776,10 @@
         return;
       }
 
-      /* Étape 2 : validation du code (6 à 10 chiffres) */
+      /* Étape 2 : validation du code TOTP à 6 chiffres */
       const code = lireCodeOtp();
-      if (!/^\d{6,10}$/.test(code)) {
-        etat.textContent = "Saisissez le code complet reçu par e-mail.";
+      if (!/^\d{6}$/.test(code)) {
+        etat.textContent = "Saisissez les 6 chiffres de votre application d’authentification.";
         etat.classList.add("err");
         const champOtp = $("#otp-code");
         if (champOtp) champOtp.focus();
@@ -1781,7 +1797,7 @@
         viderOtp();
         const champOtp = $("#otp-code");
         if (champOtp) champOtp.focus();
-        etat.textContent = err.message || "Code invalide ou expiré.";
+        etat.textContent = "Code invalide ou expiré. Vérifiez l’heure de votre appareil et réessayez.";
         etat.classList.add("err");
       } finally {
         if (btn) btn.disabled = false;

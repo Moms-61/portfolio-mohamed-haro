@@ -8,12 +8,12 @@
 <meta name="theme-color" content="#2f0f03">
 <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="assets/css/style.css">
-<link rel="stylesheet" href="assets/css/admin.css?v=4">
+<link rel="stylesheet" href="assets/css/admin.css?v=5">
 <script>try{document.documentElement.dataset.theme=localStorage.getItem("theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}catch(e){}</script>
 <script src="assets/js/data.js" defer></script>
 <script src="assets/js/config.js" defer></script>
-<script src="assets/js/supabase.js?v=4" defer></script>
-<script src="assets/js/admin.js?v=6" defer></script>
+<script src="assets/js/supabase.js?v=5" defer></script>
+<script src="assets/js/admin.js?v=7" defer></script>
 </head>
 <body class="admin-body">
 <!-- Toile ambiante liquide pour la réfraction du verre -->
@@ -111,17 +111,25 @@
         </div>
 
         <div class="admin-login-step" id="login-step-2" hidden>
-          <p class="admin-otp-desc">Saisissez le code de vérification envoyé pour valider votre identité.</p>
+          <p class="admin-otp-desc" id="otp-desc">Saisissez le code à 6 chiffres de votre application d’authentification.</p>
+          <div class="totp-enroll-box" id="totp-enroll-box" hidden>
+            <div class="totp-qr-wrap">
+              <img id="totp-qr" alt="QR code d’activation 2FA">
+            </div>
+            <div class="totp-secret-row">
+              <code class="totp-secret" id="totp-secret"></code>
+              <button type="button" class="admin-otp-link totp-copy" id="btn-copy-secret">Copier la clé</button>
+            </div>
+          </div>
           <div class="lg-field">
-            <label class="lg-field-lbl" for="otp-code">Code de vérification</label>
-            <input class="otp-code-input" id="otp-code" name="otp" type="text" inputmode="numeric" pattern="[0-9]{6,10}" maxlength="10" autocomplete="one-time-code" spellcheck="false" placeholder="••••••••" aria-label="Code de vérification">
+            <label class="lg-field-lbl" for="otp-code">Code à 6 chiffres</label>
+            <input class="otp-code-input" id="otp-code" name="otp" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" spellcheck="false" placeholder="••••••" aria-label="Code d’authentification à 6 chiffres">
           </div>
           <button class="btn btn-pri lg-btn-pri admin-login-submit" id="btn-otp-valider" type="submit">
-            <span>Valider le code</span>
+            <span id="btn-otp-label">Valider le code</span>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
           </button>
-          <div class="admin-otp-actions">
-            <button type="button" class="admin-otp-link" id="btn-otp-renvoyer">Renvoyer le code</button>
+          <div class="admin-otp-actions admin-otp-actions-center">
             <button type="button" class="admin-otp-link" id="btn-otp-retour">Retour</button>
           </div>
         </div>
