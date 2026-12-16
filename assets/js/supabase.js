@@ -11,20 +11,54 @@
   const BUCKET = C.bucket || "portfolio-media";
   const TABLE = C.table || "portfolio_data";
   const ROW_ID = C.rowId || "main";
-  const SESSION_KEY = "sb_portfolio_session";
+  const LEGACY_SESSION_KEY = "sb_portfolio_session";
+  const SESSION_KEY = "sb_portfolio_admin_session";
+  const SESSION_DURATION_MS = 30 * 60 * 1000;
   const CACHE_KEY = "portfolio_remote_cache";
   const LOCAL_KEY = "portfolio_local_data";
 
   const pret = Boolean(BASE && KEY);
 
+  // Supprime toute ancienne session persistante de localStorage afin que
+  // la fermeture de la page impose toujours une reconnexion complète.
+  try { localStorage.removeItem(LEGACY_SESSION_KEY); } catch { /* noop */ }
+
+  function decoderJwtPayload(token) {
+    try {
+      const part = String(token || "").split(".")[1];
+      if (!part) return null;
+      const b64 = part.replace(/-/g, "+").replace(/_/g, "/");
+      const pad = b64.length % 4 ? "=".repeat(4 - (b64.length % 4)) : "";
+      return JSON.parse(atob(b64 + pad));
+    } catch {
+      return null;
+    }
+  }
+
   function lireSession() {
-    try { return JSON.parse(localStorage.getItem(SESSION_KEY) || "null"); } catch { return null; }
+    try {
+      const s = JSON.parse(sessionStorage.getItem(SESSION_KEY) || "null");
+      if (!s || !s.access_token || !s.mfa_verified) return null;
+      if (Date.now() >= (s.hard_expires_at || 0)) {
+        sessionStorage.removeItem(SESSION_KEY);
+        return null;
+      }
+      return s;
+    } catch {
+      return null;
+    }
   }
   function sauverSession(s) {
+    try { localStorage.removeItem(LEGACY_SESSION_KEY); } catch { /* noop */ }
     try {
-      if (s) localStorage.setItem(SESSION_KEY, JSON.stringify(s));
-      else localStorage.removeItem(SESSION_KEY);
+      if (s) sessionStorage.setItem(SESSION_KEY, JSON.stringify(s));
+      else sessionStorage.removeItem(SESSION_KEY);
     } catch { /* stockage indisponible */ }
+  }
+  function tempsRestantSession() {
+    const s = lireSession();
+    if (!s || !s.hard_expires_at) return 0;
+    return Math.max(0, s.hard_expires_at - Date.now());
   }
 
   function entetes(token, extra = {}) {
@@ -56,19 +90,98 @@
     }
   }
 
-  /* ── Authentification ───────────────────────────────────────── */
-  async function connexion(email, password) {
+  /* ── Authentification à deux facteurs (Identifiants + Reauthenticate 6 chiffres) ── */
+  let authEnAttente = null;
+
+  async function revoquerToken(accessToken) {
+    if (!pret || !accessToken) return;
+    try {
+      await req(`${BASE}/rest/v1/rpc/revoke_admin_2fa`, {
+        method: "POST",
+        headers: entetes(accessToken, { "Content-Type": "application/json" }),
+        body: "{}",
+      }, 4000);
+    } catch { /* noop */ }
+    try {
+      await req(`${BASE}/auth/v1/logout`, { method: "POST", headers: entetes(accessToken) }, 4000);
+    } catch { /* déjà expirée */ }
+  }
+
+  async function annulerConnexion2FA() {
+    const tmp = authEnAttente;
+    authEnAttente = null;
+    if (tmp && tmp.access_token) await revoquerToken(tmp.access_token);
+  }
+
+  async function demarrerConnexion2FA(email, password) {
     if (!pret) throw new Error("Supabase n’est pas encore configuré dans assets/js/config.js.");
+    await annulerConnexion2FA();
+    const mail = String(email || "").trim();
+    // Étape 1 : vérification des identifiants (conservé uniquement en mémoire, bloqué par RLS tant que le code n'est pas validé)
     const data = await req(`${BASE}/auth/v1/token?grant_type=password`, {
       method: "POST",
       headers: entetes(null, { "Content-Type": "application/json" }),
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email: mail, password }),
     });
-    const session = {
+    if (!data || !data.access_token) throw new Error("Accès refusé.");
+    // Étape 2 : envoi du code à 6 chiffres via le modèle natif Reauthentication de Supabase (fonctionne sans SMTP personnalisé)
+    try {
+      await req(`${BASE}/auth/v1/reauthenticate`, {
+        method: "GET",
+        headers: entetes(data.access_token),
+      }, 10000);
+    } catch (err) {
+      await revoquerToken(data.access_token);
+      throw err;
+    }
+    authEnAttente = {
       access_token: data.access_token,
       refresh_token: data.refresh_token,
-      expires_at: Date.now() + ((data.expires_in || 3600) - 60) * 1000,
+      expires_in: data.expires_in || 3600,
       user: data.user,
+    };
+    return { ok: true };
+  }
+
+  async function renvoyerCodeOtp() {
+    if (!pret || !authEnAttente || !authEnAttente.access_token) {
+      throw new Error("Session d’attente expirée. Recommencez la connexion.");
+    }
+    await req(`${BASE}/auth/v1/reauthenticate`, {
+      method: "GET",
+      headers: entetes(authEnAttente.access_token),
+    }, 10000);
+    return { ok: true };
+  }
+
+  async function validerCodeOtp(code) {
+    if (!pret || !authEnAttente || !authEnAttente.access_token) {
+      throw new Error("Session d’attente expirée. Recommencez la connexion.");
+    }
+    const token = String(code || "").replace(/\D+/g, "");
+    if (!/^\d{6,10}$/.test(token)) throw new Error("Le code doit contenir entre 6 et 10 chiffres.");
+    const res = await req(`${BASE}/rest/v1/rpc/verify_admin_2fa`, {
+      method: "POST",
+      headers: entetes(authEnAttente.access_token, { "Content-Type": "application/json" }),
+      body: JSON.stringify({ p_code: token }),
+    }, 10000);
+    if (!res || !res.ok) throw new Error("Code invalide ou expiré.");
+
+    const tmp = authEnAttente;
+    authEnAttente = null;
+    const now = Date.now();
+    const serverExp = res.expires_at ? Date.parse(res.expires_at) : NaN;
+    const hardExpiresAt = Number.isFinite(serverExp) ? Math.min(serverExp, now + SESSION_DURATION_MS) : (now + SESSION_DURATION_MS);
+    const jwtExpiresAt = now + ((tmp.expires_in || 3600) - 60) * 1000;
+
+    const session = {
+      access_token: tmp.access_token,
+      refresh_token: tmp.refresh_token,
+      started_at: now,
+      hard_expires_at: hardExpiresAt,
+      expires_at: Math.min(jwtExpiresAt, hardExpiresAt),
+      mfa_verified: true,
+      user: tmp.user,
     };
     sauverSession(session);
     return session;
@@ -76,18 +189,35 @@
 
   async function rafraichirSession() {
     const s = lireSession();
-    if (!s || !s.refresh_token) return null;
+    if (!s) return null;
+    if (Date.now() >= (s.hard_expires_at || 0)) {
+      await deconnexion();
+      return null;
+    }
     if (Date.now() < (s.expires_at || 0)) return s;
+    if (!s.refresh_token) {
+      await deconnexion();
+      return null;
+    }
     try {
       const data = await req(`${BASE}/auth/v1/token?grant_type=refresh_token`, {
         method: "POST",
         headers: entetes(null, { "Content-Type": "application/json" }),
         body: JSON.stringify({ refresh_token: s.refresh_token }),
       });
+      if (Date.now() >= (s.hard_expires_at || 0)) {
+        await revoquerToken(data && data.access_token);
+        sauverSession(null);
+        return null;
+      }
+      const jwtExpiresAt = Date.now() + ((data.expires_in || 3600) - 60) * 1000;
       const maj = {
         access_token: data.access_token,
         refresh_token: data.refresh_token,
-        expires_at: Date.now() + ((data.expires_in || 3600) - 60) * 1000,
+        started_at: s.started_at,
+        hard_expires_at: s.hard_expires_at,
+        expires_at: Math.min(jwtExpiresAt, s.hard_expires_at),
+        mfa_verified: true,
         user: data.user || s.user,
       };
       sauverSession(maj);
@@ -99,12 +229,12 @@
   }
 
   async function deconnexion() {
-    const s = lireSession();
+    let raw = null;
+    try { raw = JSON.parse(sessionStorage.getItem(SESSION_KEY) || "null"); } catch { raw = null; }
     sauverSession(null);
-    if (pret && s && s.access_token) {
-      try {
-        await req(`${BASE}/auth/v1/logout`, { method: "POST", headers: entetes(s.access_token) });
-      } catch { /* déjà expirée */ }
+    await annulerConnexion2FA();
+    if (pret && raw && raw.access_token) {
+      await revoquerToken(raw.access_token);
     }
   }
 
@@ -260,10 +390,15 @@
 
   window.SB = {
     pret,
+    SESSION_DURATION_MS,
     config: { url: BASE, bucket: BUCKET, table: TABLE, rowId: ROW_ID },
-    connexion,
+    demarrerConnexion2FA,
+    renvoyerCodeOtp,
+    validerCodeOtp,
+    annulerConnexion2FA,
     deconnexion,
     lireSession,
+    tempsRestantSession,
     rafraichirSession,
     chargerContenu,
     enregistrerContenu,

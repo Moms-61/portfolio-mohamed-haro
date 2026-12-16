@@ -41,6 +41,21 @@
   let recherche = {};
   const ouvertes = new Set();
 
+  /* ── État 2FA & minuteur de session (30 min max) ────────────── */
+  let etapeAuth = "credentials";
+  let identifiantEnAttente = "";
+  let sessionTimer = 0;
+  let renvoiTimer = 0;
+  let renvoiSecondes = 0;
+  let expirationEnCours = false;
+
+  function formaterDuree(ms) {
+    const s = Math.max(0, Math.ceil(ms / 1000));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+  }
+
   /* ── Historique Annuler / Rétablir (Ctrl+Z / Ctrl+Y) ────────── */
   const histPasse = [];
   const histFutur = [];
@@ -95,18 +110,25 @@
   function majStatut() {
     const b = $("#admin-statut");
     const txt = $(".admin-badge-txt", b) || b;
+    const restant = SB && SB.pret && typeof SB.tempsRestantSession === "function" ? SB.tempsRestantSession() : 0;
+    const chrono = restant > 0 ? ` · ${formaterDuree(restant)}` : "";
+    const alerte = restant > 0 && restant <= 5 * 60 * 1000;
     if (modifie) {
-      txt.textContent = "Modifications non enregistrées";
+      txt.textContent = `Modifications non enregistrées${chrono}`;
       b.classList.add("dirty");
+      b.classList.toggle("warn", alerte);
     } else if (SB && SB.pret) {
       const s = SB.lireSession();
       const email = s && s.user ? s.user.email : "";
-      txt.textContent = email ? "Connecté" : "Verrouillé";
-      b.title = email ? `Connecté en tant que ${email}` : "Session verrouillée";
+      txt.textContent = email ? `Connecté${chrono}` : "Verrouillé";
+      b.title = email
+        ? `Connecté en tant que ${email} (expiration automatique dans ${formaterDuree(restant)})`
+        : "Session verrouillée";
       b.classList.remove("dirty");
+      b.classList.toggle("warn", alerte);
     } else {
       txt.textContent = "Mode aperçu local";
-      b.classList.remove("dirty");
+      b.classList.remove("dirty", "warn");
     }
   }
 
@@ -1028,6 +1050,12 @@
     toast(k === "projets" ? "Nouveau projet créé en tête de liste." : "Nouvelle étape ajoutée au parcours.");
   }
 
+  function estErreurSession(err) {
+    if (!err) return false;
+    if (err.status === 401 || err.status === 403) return true;
+    return /session expir/i.test(String(err.message || ""));
+  }
+
   async function publier() {
     const btn = $("#btn-publier");
     btn.disabled = true;
@@ -1042,6 +1070,7 @@
         ? "Publié sur Supabase ! Le site en ligne est à jour."
         : "Enregistré dans l’aperçu local ! Ouvre l’aperçu live pour voir tes changements.");
     } catch (err) {
+      if (estErreurSession(err)) { expirerSession(); return; }
       toast(err.message || "Erreur lors de l’enregistrement.", true);
     } finally {
       btn.disabled = false;
@@ -1157,6 +1186,7 @@
           dessiner();
           toast(res.mode === "supabase" ? "Fichier uploadé sur Supabase Storage !" : "Aperçu chargé en mode local.");
         } catch (err) {
+          if (estErreurSession(err)) { expirerSession(); return; }
           toast(err.message || "Échec de l’upload.", true);
         }
       }
@@ -1240,6 +1270,7 @@
             toast("Message supprimé.");
           }
         } catch (err) {
+          if (estErreurSession(err)) { expirerSession(); return; }
           toast(err.message || "Action impossible sur ce message.", true);
           btn.disabled = false;
         }
@@ -1486,12 +1517,123 @@
     return { start, stop };
   })();
 
-  /* ── Démarrage & flux d'authentification ────────────────────── */
+  /* ── Démarrage & flux d'authentification 2FA + expiration 30 min ── */
+  function arreterMinuteurSession() {
+    if (sessionTimer) { clearInterval(sessionTimer); sessionTimer = 0; }
+  }
+
+  function arreterCooldownRenvoi() {
+    if (renvoiTimer) { clearInterval(renvoiTimer); renvoiTimer = 0; }
+    renvoiSecondes = 0;
+    const btn = $("#btn-otp-renvoyer");
+    if (btn) { btn.disabled = false; btn.textContent = "Renvoyer le code"; }
+  }
+
+  function lancerCooldownRenvoi(sec = 60) {
+    arreterCooldownRenvoi();
+    renvoiSecondes = sec;
+    const btn = $("#btn-otp-renvoyer");
+    const maj = () => {
+      if (!btn) return;
+      if (renvoiSecondes > 0) {
+        btn.disabled = true;
+        btn.textContent = `Renvoyer (${renvoiSecondes}s)`;
+      } else {
+        arreterCooldownRenvoi();
+      }
+    };
+    maj();
+    renvoiTimer = setInterval(() => {
+      renvoiSecondes -= 1;
+      maj();
+    }, 1000);
+  }
+
+  function lireCodeOtp() {
+    const inp = $("#otp-code");
+    return inp ? inp.value.replace(/\D+/g, "") : "";
+  }
+
+  function viderOtp() {
+    const inp = $("#otp-code");
+    if (inp) inp.value = "";
+  }
+
+  function afficherEtapeIdentifiants(message = "", estErreur = false) {
+    etapeAuth = "credentials";
+    identifiantEnAttente = "";
+    arreterCooldownRenvoi();
+    viderOtp();
+    const s1 = $("#login-step-1"), s2 = $("#login-step-2"), titre = $("#login-titre"), etat = $("#login-etat");
+    if (s1) s1.hidden = false;
+    if (s2) s2.hidden = true;
+    if (titre) titre.textContent = "Identification";
+    if (etat) {
+      etat.textContent = message;
+      etat.className = `etat admin-login-etat${estErreur ? " err" : ""}`;
+    }
+    const idInput = $("#login-id");
+    if (idInput) setTimeout(() => idInput.focus(), 40);
+  }
+
+  function afficherEtapeOtp(message = "") {
+    etapeAuth = "otp";
+    viderOtp();
+    const s1 = $("#login-step-1"), s2 = $("#login-step-2"), titre = $("#login-titre"), etat = $("#login-etat");
+    if (s1) s1.hidden = true;
+    if (s2) s2.hidden = false;
+    if (titre) titre.textContent = "Vérification";
+    if (etat) {
+      etat.textContent = message;
+      etat.className = `etat admin-login-etat${message ? " ok" : ""}`;
+    }
+    const champOtp = $("#otp-code");
+    if (champOtp) setTimeout(() => champOtp.focus(), 40);
+  }
+
+  async function expirerSession(message = "Session expirée (30 min). Veuillez vous reconnecter.") {
+    if (expirationEnCours) return;
+    expirationEnCours = true;
+    arreterMinuteurSession();
+    try { await SB.deconnexion(); } catch { /* noop */ }
+    messages = [];
+    messagesCharges = false;
+    modifie = false;
+    histPasse.length = 0;
+    histFutur.length = 0;
+    majBoutonsHist();
+    const cmd = $("#cmd-fond"), prev = $("#preview-fond");
+    if (cmd) cmd.hidden = true;
+    if (prev) prev.hidden = true;
+    ouvrirLogin(message, true);
+    toast(message, true);
+    expirationEnCours = false;
+  }
+
+  function demarrerMinuteurSession() {
+    arreterMinuteurSession();
+    if (!SB || !SB.pret) return;
+    const verifier = () => {
+      if ($("#vue-app").hidden) return;
+      const restant = SB.tempsRestantSession();
+      if (restant <= 0) {
+        expirerSession();
+        return;
+      }
+      majStatut();
+    };
+    verifier();
+    sessionTimer = setInterval(verifier, 1000);
+  }
+
   async function ouvrirApp() {
     const distant = await SB.chargerContenu();
     D = Object.assign(clone(window.SITE || {}), distant || {});
     document.body.classList.remove("login-mode");
     loginAmbiance.stop();
+    arreterCooldownRenvoi();
+    identifiantEnAttente = "";
+    viderOtp();
     $("#vue-login").hidden = true;
     $("#vue-app").hidden = false;
     $("#btn-publier").hidden = false;
@@ -1500,13 +1642,15 @@
     $("#hist-btns").hidden = false;
     $("#btn-deconnexion").hidden = !SB.pret;
     $("#banniere-local").hidden = SB.pret;
+    demarrerMinuteurSession();
     majStatut();
     majBoutonsHist();
     dessiner();
     if (SB.pret) chargerMessages(true);
   }
 
-  function ouvrirLogin() {
+  function ouvrirLogin(message = "", estErreur = false) {
+    arreterMinuteurSession();
     $("#vue-app").hidden = true;
     $("#btn-publier").hidden = true;
     $("#btn-cmd").hidden = true;
@@ -1515,8 +1659,25 @@
     $("#btn-deconnexion").hidden = true;
     $("#vue-login").hidden = false;
     document.body.classList.add("login-mode");
+    afficherEtapeIdentifiants(message, estErreur);
     loginAmbiance.start();
     majStatut();
+  }
+
+  function initChampsOtp() {
+    const inp = $("#otp-code");
+    if (!inp) return;
+    inp.addEventListener("input", () => {
+      const clean = inp.value.replace(/\D+/g, "").slice(0, 10);
+      if (inp.value !== clean) inp.value = clean;
+    });
+    inp.addEventListener("paste", (e) => {
+      const txt = (e.clipboardData || window.clipboardData)?.getData("text") || "";
+      const chiffres = txt.replace(/\D+/g, "").slice(0, 10);
+      if (!chiffres) return;
+      e.preventDefault();
+      inp.value = chiffres;
+    });
   }
 
   async function init() {
@@ -1524,6 +1685,7 @@
     initRefletsVerre();
     initPaletteCommandes();
     initApercuLive();
+    initChampsOtp();
     lierEvenements();
 
     const eye = $("#login-eye"), clef = $("#login-clef");
@@ -1536,30 +1698,90 @@
       });
     }
 
+    const btnRetour = $("#btn-otp-retour");
+    if (btnRetour) {
+      btnRetour.addEventListener("click", async () => {
+        if (SB && SB.annulerConnexion2FA) await SB.annulerConnexion2FA();
+        afficherEtapeIdentifiants();
+      });
+    }
+
+    const btnRenvoyer = $("#btn-otp-renvoyer");
+    if (btnRenvoyer) {
+      btnRenvoyer.addEventListener("click", async () => {
+        if (renvoiSecondes > 0) return;
+        const etat = $("#login-etat");
+        btnRenvoyer.disabled = true;
+        etat.className = "etat admin-login-etat";
+        etat.textContent = "Nouvel envoi du code…";
+        try {
+          await SB.renvoyerCodeOtp();
+          lancerCooldownRenvoi(60);
+          etat.textContent = "Nouveau code envoyé.";
+          etat.classList.add("ok");
+        } catch (err) {
+          btnRenvoyer.disabled = false;
+          etat.textContent = "Patientez avant de demander un nouveau code.";
+          etat.classList.add("err");
+        }
+      });
+    }
+
     $("#form-login").addEventListener("submit", async (e) => {
       e.preventDefault();
       const f = e.target;
       const etat = $("#login-etat");
-      const idVal = (f.identifiant.value || "").trim();
-      const clefVal = f.clef.value || "";
       etat.className = "etat admin-login-etat";
-      if (!idVal || !clefVal) {
-        etat.textContent = "Renseigne ton identifiant et ta clé d’accès.";
-        etat.classList.add("err");
+
+      if (etapeAuth === "credentials") {
+        const idVal = (f.identifiant.value || "").trim();
+        const clefVal = f.clef.value || "";
+        if (!idVal || !clefVal) {
+          etat.textContent = "Renseigne ton identifiant et ta clé d’accès.";
+          etat.classList.add("err");
+          return;
+        }
+        const btn = $("#btn-login-submit");
+        if (btn) btn.disabled = true;
+        etat.textContent = "Vérification…";
+        try {
+          await SB.demarrerConnexion2FA(idVal, clefVal);
+          identifiantEnAttente = idVal;
+          f.reset();
+          if (clef) clef.type = "password";
+          afficherEtapeOtp("Code de vérification envoyé.");
+          lancerCooldownRenvoi(60);
+        } catch (err) {
+          etat.textContent = "Accès refusé.";
+          etat.classList.add("err");
+        } finally {
+          if (btn) btn.disabled = false;
+        }
         return;
       }
-      const btn = $("button[type=submit]", f);
+
+      /* Étape 2 : validation du code (6 à 10 chiffres) */
+      const code = lireCodeOtp();
+      if (!/^\d{6,10}$/.test(code)) {
+        etat.textContent = "Saisissez le code complet reçu par e-mail.";
+        etat.classList.add("err");
+        const champOtp = $("#otp-code");
+        if (champOtp) champOtp.focus();
+        return;
+      }
+      const btn = $("#btn-otp-valider");
       if (btn) btn.disabled = true;
-      etat.textContent = "Vérification…";
+      etat.textContent = "Validation du code…";
       try {
-        await SB.connexion(idVal, clefVal);
-        f.reset();
-        if (clef) clef.type = "password";
+        await SB.validerCodeOtp(code);
         etat.textContent = "";
         await ouvrirApp();
-        toast("Connexion réussie.");
+        toast("Identité validée. Session active pendant 30 min.");
       } catch (err) {
-        etat.textContent = "Accès refusé.";
+        viderOtp();
+        const champOtp = $("#otp-code");
+        if (champOtp) champOtp.focus();
+        etat.textContent = err.message || "Code invalide ou expiré.";
         etat.classList.add("err");
       } finally {
         if (btn) btn.disabled = false;
@@ -1567,16 +1789,37 @@
     });
 
     $("#btn-deconnexion").addEventListener("click", async () => {
+      arreterMinuteurSession();
       await SB.deconnexion();
+      messages = [];
+      messagesCharges = false;
       modifie = false;
       ouvrirLogin();
       toast("Déconnecté.");
     });
 
+    /* Vérification immédiate au retour d'onglet / sortie de veille */
+    const verifierRetour = () => {
+      if (!SB || !SB.pret || $("#vue-app").hidden) return;
+      if (SB.tempsRestantSession() <= 0) expirerSession();
+      else majStatut();
+    };
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) verifierRetour(); });
+    window.addEventListener("focus", verifierRetour);
+
     if (SB.pret) {
-      const session = await SB.rafraichirSession();
-      if (session) await ouvrirApp();
-      else ouvrirLogin();
+      // Si la page a été fermée et réouverte (ou restaurée / visitée à nouveau) plutôt qu'actualisée par F5,
+      // on efface toute session résiduelle pour exiger identifiants + 2FA.
+      const nav = performance.getEntriesByType && performance.getEntriesByType("navigation")[0];
+      const estRechargement = Boolean(nav && nav.type === "reload");
+      if (!estRechargement) {
+        await SB.deconnexion();
+        ouvrirLogin();
+      } else {
+        const session = await SB.rafraichirSession();
+        if (session && SB.tempsRestantSession() > 0) await ouvrirApp();
+        else ouvrirLogin();
+      }
     } else {
       await ouvrirApp();
     }
