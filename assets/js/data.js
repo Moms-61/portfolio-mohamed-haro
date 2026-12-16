@@ -17,7 +17,7 @@ window.SITE = {
   ville: "Dakar, Sénégal",
   accroche:
     "[Ta phrase d’accroche : 1 à 2 lignes sur ce que tu construis et ce que tu cherches.]",
-  statut: { texte: "[Disponible pour un stage]", disponible: true }, // disponible: false = pastille grise
+  statut: { texte: "Ouvert aux opportunités de stage", disponible: true }, // disponible: false = statut inactif
   photo: "",          // ex. "assets/img/profil.jpg" (format carré conseillé)
   cv: "",             // ex. "assets/cv-mohamed-haro.pdf" (vide = bouton masqué)
 

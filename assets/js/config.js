@@ -15,7 +15,7 @@
 
 window.SUPABASE_CONFIG = {
   url: "https://dhxiwpjxjxdfmqsxddln.supabase.co",
-  anonKey: "sb_publishable_-Qv4CghBT8EVurVyQlwF7g_qyj2Avsq",
+  anonKey: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRoeGl3cGp4anhkZm1xc3hkZGxuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1NTkxMzAsImV4cCI6MjExMjEzNTEzMH0.6JQJwWqjU-Vk0jShiNY033a5PIlpDw6F_O3O5Girfw4",
   bucket: "portfolio-media",
   table: "portfolio_data",
   rowId: "main",
