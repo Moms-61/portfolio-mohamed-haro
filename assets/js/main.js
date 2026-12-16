@@ -44,6 +44,10 @@
     lien: P('<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>'),
     telecharger: P('<path d="M12 3v12M6 11l6 6 6-6M4 21h16"/>'),
     envoyer: P('<path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/>'),
+    utilisateur: P('<circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/>'),
+    etiquette: P('<path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1.2"/>'),
+    copier: P('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
+    valide: P('<path d="M20 6L9 17l-5-5"/>'),
     zoom: P('<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35M11 8v6M8 11h6"/>'),
     github: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2.1c-3.2.7-3.9-1.4-3.9-1.4-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.9 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z"/></svg>',
     linkedin: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.4 20.5h-3.6v-5.6c0-1.3 0-3-1.8-3s-2.1 1.4-2.1 2.9v5.7H9.3V9h3.4v1.6h.1c.5-.9 1.6-1.8 3.4-1.8 3.6 0 4.3 2.4 4.3 5.5v6.2zM5.3 7.4a2.1 2.1 0 1 1 0-4.2 2.1 2.1 0 0 1 0 4.2zM7.1 20.5H3.5V9h3.6v11.5zM22.2 0H1.8C.8 0 0 .8 0 1.7v20.6c0 .9.8 1.7 1.8 1.7h20.4c1 0 1.8-.8 1.8-1.7V1.7C24 .8 23.2 0 22.2 0z"/></svg>',
@@ -398,33 +402,86 @@
 
   /* ── Fragment réutilisable : Formulaire Contact split ───────── */
   function blocContactSplit() {
+    const sujets = ["Stage / Opportunité", "Projet Web", "Réseau & Sécurité", "Autre"];
     return `<div class="contact-split">
       <div class="contact-gauche">
-        <p class="muted">Disponible pour échanger autour d’une opportunité professionnelle, d’un projet technique ou d’une collaboration en informatique, réseaux et cybersécurité.</p>
+        <div class="contact-intro">
+          <h3>Parlons de votre projet</h3>
+          <p class="muted">Disponible pour échanger autour d’une opportunité professionnelle, d’un projet technique ou d’une collaboration en informatique, réseaux et cybersécurité.</p>
+        </div>
         <div class="contact-liste">
-          <div class="contact-row">
+          <div class="contact-row contact-row-mail">
             <span class="contact-row-ic">${I.mail}</span>
-            <div><span class="contact-row-lbl">E-mail</span><a class="contact-row-val" href="mailto:${esc(S.email)}">${esc(S.email)}</a></div>
+            <div class="contact-row-txt">
+              <span class="contact-row-lbl">E-mail</span>
+              <a class="contact-row-val" href="mailto:${esc(S.email)}">${esc(S.email)}</a>
+            </div>
+            <button type="button" class="contact-copy" id="btn-copy-email" data-email="${esc(S.email)}" aria-label="Copier l’adresse e-mail" title="Copier l’adresse e-mail">
+              <span class="copy-ic">${I.copier}</span>
+              <span class="copy-txt">Copier</span>
+            </button>
           </div>
           <div class="contact-row">
             <span class="contact-row-ic">${I.lieu}</span>
-            <div><span class="contact-row-lbl">Localisation</span><span class="contact-row-val">${esc(S.ville)}</span></div>
+            <div class="contact-row-txt">
+              <span class="contact-row-lbl">Localisation</span>
+              <span class="contact-row-val">${esc(S.ville)}</span>
+            </div>
           </div>
           ${S.disponibilite ? `<div class="contact-row">
             <span class="contact-row-ic">${I.calendrier}</span>
-            <div><span class="contact-row-lbl">Disponibilité</span><span class="contact-row-val">${esc(S.disponibilite)}</span></div>
+            <div class="contact-row-txt">
+              <span class="contact-row-lbl">Disponibilité</span>
+              <span class="contact-row-val">${esc(S.disponibilite)}</span>
+            </div>
           </div>` : ""}
         </div>
-        <div class="reseaux">${reseaux()}</div>
+        <div class="contact-reseaux-wrap">
+          <span class="contact-row-lbl">Réseaux</span>
+          <div class="reseaux">${reseaux()}</div>
+        </div>
       </div>
       <div class="contact-droite">
         <form class="form" id="form" novalidate>
-          <label>Votre nom<input type="text" name="nom" autocomplete="name" placeholder="Ex. Aminata Diallo" required></label>
-          <label>Votre e-mail<input type="email" name="email" autocomplete="email" placeholder="vous@exemple.com" required></label>
-          <label>Sujet<input type="text" name="sujet" placeholder="Stage, projet ou collaboration"></label>
-          <label>Votre message<textarea name="message" placeholder="Parlez-moi de votre projet ou opportunité…" required></textarea></label>
+          <div class="form-row-2">
+            <div class="f-field">
+              <label class="f-lbl" for="f-nom">Votre nom</label>
+              <div class="f-wrap">
+                <span class="f-ic">${I.utilisateur}</span>
+                <input id="f-nom" type="text" name="nom" autocomplete="name" placeholder="Ex. Aminata Diallo" required>
+              </div>
+            </div>
+            <div class="f-field">
+              <label class="f-lbl" for="f-email">Votre e-mail</label>
+              <div class="f-wrap">
+                <span class="f-ic">${I.mail}</span>
+                <input id="f-email" type="email" name="email" autocomplete="email" placeholder="vous@exemple.com" required>
+              </div>
+            </div>
+          </div>
+          <div class="f-field">
+            <label class="f-lbl" for="f-sujet">Sujet</label>
+            <div class="form-chips" role="group" aria-label="Suggestions de sujet">
+              ${sujets.map((s) => `<button type="button" class="form-chip" data-sujet="${esc(s)}" aria-pressed="false">${esc(s)}</button>`).join("")}
+            </div>
+            <div class="f-wrap">
+              <span class="f-ic">${I.etiquette}</span>
+              <input id="f-sujet" type="text" name="sujet" placeholder="Stage, projet ou collaboration">
+            </div>
+          </div>
+          <div class="f-field">
+            <div class="f-head">
+              <label class="f-lbl" for="f-message">Votre message</label>
+              <span class="f-compteur" id="f-compteur">0 / 1000</span>
+            </div>
+            <div class="f-wrap f-wrap-area">
+              <textarea id="f-message" name="message" maxlength="1000" placeholder="Décrivez votre besoin, vos objectifs ou l’opportunité…" required></textarea>
+            </div>
+          </div>
           <input class="piege" type="text" name="_gotcha" tabindex="-1" autocomplete="off" aria-hidden="true">
-          <button class="btn btn-pri form-submit" type="submit">${I.envoyer}<span>Envoyer le message</span></button>
+          <div class="form-actions">
+            <button class="btn btn-pri form-submit" type="submit"><span>Envoyer le message</span>${I.envoyer}</button>
+          </div>
           <p class="etat" id="etat" role="status"></p>
         </form>
       </div>
@@ -1146,10 +1203,78 @@
   function formulaire() {
     const form = $("#form"), etat = $("#etat");
     if (!form || !etat) return;
+
+    /* Bouton copier l'e-mail en un clic */
+    const btnCopy = $("#btn-copy-email");
+    if (btnCopy) {
+      let timerCopy = 0;
+      btnCopy.addEventListener("click", async () => {
+        const email = btnCopy.dataset.email || S.email || "";
+        if (!email) return;
+        try {
+          await navigator.clipboard.writeText(email);
+        } catch {
+          const tmp = document.createElement("textarea");
+          tmp.value = email;
+          tmp.style.cssText = "position:fixed;opacity:0";
+          document.body.appendChild(tmp);
+          tmp.select();
+          try { document.execCommand("copy"); } catch { /* noop */ }
+          tmp.remove();
+        }
+        clearTimeout(timerCopy);
+        btnCopy.classList.add("copie");
+        const ic = $(".copy-ic", btnCopy), txt = $(".copy-txt", btnCopy);
+        if (ic) ic.innerHTML = I.valide;
+        if (txt) txt.textContent = "Copié";
+        timerCopy = setTimeout(() => {
+          btnCopy.classList.remove("copie");
+          if (ic) ic.innerHTML = I.copier;
+          if (txt) txt.textContent = "Copier";
+        }, 2000);
+      });
+    }
+
+    /* Raccourcis de sujet */
+    const champSujet = $("#f-sujet", form);
+    const chips = $$(".form-chip", form);
+    const syncChips = () => {
+      if (!champSujet) return;
+      const val = champSujet.value.trim().toLowerCase();
+      chips.forEach((c) => {
+        const actif = val && c.dataset.sujet.toLowerCase() === val;
+        c.setAttribute("aria-pressed", actif ? "true" : "false");
+      });
+    };
+    chips.forEach((chip) => {
+      chip.addEventListener("click", () => {
+        if (!champSujet) return;
+        const deja = chip.getAttribute("aria-pressed") === "true";
+        champSujet.value = deja ? "" : chip.dataset.sujet;
+        syncChips();
+        if (!deja) champSujet.focus();
+      });
+    });
+    if (champSujet) champSujet.addEventListener("input", syncChips);
+
+    /* Compteur de caractères du message */
+    const zoneMsg = $("#f-message", form), compteur = $("#f-compteur", form);
+    const majCompteur = () => {
+      if (!zoneMsg || !compteur) return;
+      const n = zoneMsg.value.length;
+      compteur.textContent = `${n} / 1000`;
+      compteur.classList.toggle("proche", n >= 850);
+    };
+    if (zoneMsg) {
+      zoneMsg.addEventListener("input", majCompteur);
+      majCompteur();
+    }
+
     let dernierEnvoi = 0;
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       etat.className = "etat";
+      etat.textContent = "";
       if (!form.checkValidity()) {
         etat.textContent = "Merci de renseigner votre nom, un e-mail valide et votre message.";
         etat.classList.add("err");
@@ -1164,6 +1289,7 @@
         return;
       }
       const btn = form.querySelector("button[type=submit]");
+      const labelBtn = btn.querySelector("span");
       const aSupabase = Boolean(window.SB && window.SB.pret);
       const urlFormspree = String(S.formspree || "").trim();
       if (!aSupabase && !urlFormspree) {
@@ -1174,6 +1300,8 @@
         return;
       }
       btn.disabled = true;
+      btn.classList.add("envoi");
+      if (labelBtn) labelBtn.textContent = "Envoi en cours…";
       etat.textContent = "Envoi en cours…";
       const envois = [];
       if (aSupabase) envois.push(window.SB.envoyerMessage({ nom: d.get("nom"), email: d.get("email"), sujet: d.get("sujet"), message: d.get("message") }));
@@ -1183,6 +1311,8 @@
         if (!res.some((x) => x.status === "fulfilled")) throw new Error();
         dernierEnvoi = Date.now();
         form.reset();
+        syncChips();
+        majCompteur();
         etat.textContent = "Merci, votre message a bien été envoyé.";
         etat.classList.add("ok");
       } catch {
@@ -1190,6 +1320,8 @@
         etat.classList.add("err");
       } finally {
         btn.disabled = false;
+        btn.classList.remove("envoi");
+        if (labelBtn) labelBtn.textContent = "Envoyer le message";
       }
     });
   }
